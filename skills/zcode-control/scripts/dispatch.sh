@@ -2,11 +2,12 @@
 # Dispatch a one-shot ZCode task with a hard timeout, live progress, reliable
 # session-id capture, and failure classification. Parallel-safe.
 #
-# usage: dispatch.sh [-m plan|edit|build|yolo] [-d dir] [-t seconds] [-r retries] [-j] "task description"
+# usage: dispatch.sh [-m plan|edit|build|yolo] [-d dir] [-t seconds] [-r retries] [-R sess_id] [-j] "task description"
 #   -m  permission mode           (default: plan — see WRITE-BLOCK note below)
 #   -d  working directory         (default: current dir)
 #   -t  timeout in seconds        (default: 900)
 #   -r  auto-retries on transient server failure (default: 1)
+#   -R  resume this session id instead of starting a new session
 #   -j  pass --json to zcode
 #
 # Output contract (stable, parse-friendly):
@@ -27,6 +28,7 @@ MODE="plan"
 DIR="$PWD"
 TIMEOUT=900
 RETRIES=1
+RESUME=""
 JSON=""
 
 usage() {
@@ -34,12 +36,13 @@ usage() {
   exit 1
 }
 
-while getopts "m:d:t:r:jh" opt; do
+while getopts "m:d:t:r:R:jh" opt; do
   case "$opt" in
     m) MODE="$OPTARG" ;;
     d) DIR="$OPTARG" ;;
     t) TIMEOUT="$OPTARG" ;;
     r) RETRIES="$OPTARG" ;;
+    R) RESUME="$OPTARG" ;;
     j) JSON="--json" ;;
     *) usage ;;
   esac
@@ -82,10 +85,14 @@ run_once() {
   echo "log: $LOG"
 
   local start_ms=$(( $(date +%s) * 1000 ))
-  zcode --prompt "$TASK" --cwd "$DIR" --mode "$MODE" $JSON >"$LOG" 2>&1 &
+  if [[ -n "$RESUME" ]]; then
+    zcode --resume "$RESUME" --prompt "$TASK" --cwd "$DIR" --mode "$MODE" $JSON >"$LOG" 2>&1 &
+  else
+    zcode --prompt "$TASK" --cwd "$DIR" --mode "$MODE" $JSON >"$LOG" 2>&1 &
+  fi
   local pid=$!
 
-  local elapsed=0 timed_out=0 last_size=0
+  local elapsed=0 timed_out=0 last_size=0 stall=0
   while kill -0 "$pid" 2>/dev/null; do
     if (( elapsed >= TIMEOUT )); then
       kill "$pid" 2>/dev/null
@@ -97,9 +104,19 @@ run_once() {
     if (( elapsed % 30 == 0 )); then
       local size
       size=$(stat -f%z "$LOG" 2>/dev/null || stat -c%s "$LOG" 2>/dev/null || echo 0)
-      if (( size == last_size )); then
-        echo "[dispatch] ${elapsed}s elapsed, log ${size}B (no growth in 30s)" >&2
+      # keep the log mtime fresh while the process lives, so status.sh can
+      # tell "running but quiet" (LIVE) apart from "dead" (settled) even
+      # when zcode has produced zero output
+      touch "$LOG" 2>/dev/null
+      if (( size == 0 )); then
+        # ZCode buffers heavily while reasoning: an empty log minutes in is
+        # NORMAL, not a stall — don't panic orchestrators.
+        echo "[dispatch] ${elapsed}s elapsed, awaiting first output (model working)" >&2
+      elif (( size == last_size )); then
+        stall=$((stall + 30))
+        echo "[dispatch] ${elapsed}s elapsed, log ${size}B (stalled ${stall}s)" >&2
       else
+        stall=0
         echo "[dispatch] ${elapsed}s elapsed, log ${size}B" >&2
       fi
       last_size=$size
@@ -108,7 +125,11 @@ run_once() {
   wait "$pid" 2>/dev/null
   local status=$?
 
-  SESSION=$(find_session "$start_ms")
+  if [[ -n "$RESUME" ]]; then
+    SESSION="$RESUME"
+  else
+    SESSION=$(find_session "$start_ms")
+  fi
   LOG_SIZE=$(stat -f%z "$LOG" 2>/dev/null || stat -c%s "$LOG" 2>/dev/null || echo 0)
 
   if (( timed_out )); then
@@ -144,7 +165,7 @@ if [[ -n "${SESSION:-}" ]]; then
   echo "resume with: zcode --resume $SESSION --cwd $DIR"
 else
   echo "session: none"
-  echo "hint: check '$0'-adjacent status.sh, or query $DB (table: session, filter by directory+time_created)"
+  echo "hint: run status.sh (same directory as this script), or query $DB (table: session, filter by directory+time_created)"
 fi
 case "$RESULT" in
   OK) exit 0 ;;

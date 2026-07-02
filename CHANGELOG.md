@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0 — 2026-07-03
+
+- **New `/zcode-board`**: a status board of live dispatches and recent
+  sessions. Renders as an interactive HTML widget in sessions that have a
+  widget tool (Claude desktop app) — live elapsed ticker, state chips,
+  refresh / tail-log / resume actions via `sendPrompt` — with a terminal
+  table fallback everywhere else.
+- **`status.sh --json`**: machine-readable state (`dispatches[]` +
+  `sessions[]`) powering the board and any external orchestrator.
+- **`dispatch.sh -R <sess_id>`**: resume a session with the same timeout,
+  live log, heartbeat, and failure classification as a fresh dispatch
+  (previously resumes bypassed all monitoring).
+- **Liveness vs. silence fixed**: ZCode buffers output while reasoning, so an
+  empty log for 10+ minutes is normal. dispatch.sh now touches its log on
+  every heartbeat (status.sh's LIVE state means "alive", not "chatty"),
+  reports "awaiting first output (model working)" instead of the alarming
+  "no growth", and tracks real mid-stream stalls separately. New RECENT state
+  (<10 min) between LIVE and settled.
+- Resumed dispatches report the resumed session id instead of "none".
+
 ## 0.3.0 — 2026-07-03
 
 Lessons from a real multi-round orchestration session (a full app-UI overhaul

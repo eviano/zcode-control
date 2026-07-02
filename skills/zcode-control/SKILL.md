@@ -20,9 +20,9 @@ Bundled scripts (in this skill's `scripts/` directory):
 | script | purpose |
 |---|---|
 | `setup.sh` | create the PATH shim + bootstrap the CLI model config (idempotent) |
-| `dispatch.sh` | run a one-shot task: hard timeout, live log + heartbeat, db-backed session-id capture, failure classification, auto-retry on transient errors |
+| `dispatch.sh` | run a one-shot task (or resume one with `-R sess_id`): hard timeout, live log + heartbeat, db-backed session-id capture, failure classification, auto-retry on transient errors |
 | `apply-files.sh` | write files emitted by a plan-mode run via the FILE protocol (the author→apply pattern) |
-| `status.sh` | show LIVE/settled dispatch logs and recent sessions; tail/follow a log |
+| `status.sh` | show LIVE/RECENT/settled dispatch logs and recent sessions; `--json` for boards/orchestrators; tail/follow a log |
 | `uninstall.sh` | remove the shim (`--purge-cli-config` also removes the CLI config) |
 
 ## 1. Preflight
@@ -103,14 +103,24 @@ today, and produces reviewable logs of exactly what was applied.
 
 ## 2b. Progress & monitoring
 
-- `bash scripts/status.sh` — dispatch logs marked LIVE (grew <60s ago) vs
-  settled, with last output line, plus recent sessions from the db.
+- `bash scripts/status.sh` — dispatch logs marked LIVE (touched <60s ago) /
+  RECENT (<10 min) / settled, with last output line, plus recent sessions
+  from the db. dispatch.sh touches its log on every heartbeat, so LIVE means
+  "the run is alive" even when zcode has produced zero output yet.
+- `bash scripts/status.sh --json` — the same as machine-readable JSON
+  (`dispatches[]` + `sessions[]`) for boards, widgets, and orchestrators.
 - `bash scripts/status.sh -f <log>` — follow a run live.
+- **An empty log is not a stall.** ZCode buffers heavily while reasoning and
+  often flushes output only near the end — 10+ quiet minutes on a big task is
+  normal. Trust the heartbeat/mtime for liveness, the trailer
+  (`--- dispatch result ---`) for completion.
 - Orchestrators: poll on a bounded loop (≤120s) instead of trusting one
-  background wake-up; a log with no growth for 5+ minutes and no
-  `--- dispatch result ---` trailer is a dead run — investigate it.
+  background wake-up; a log untouched for 5+ minutes with no trailer is a
+  dead run — investigate it.
 - Don't watch for a `zcode` process (`pgrep zcode.cjs` misses it); the log
   file is the reliable signal.
+- `/zcode-board` renders all of this as a status board (HTML widget where a
+  widget tool is available, terminal table otherwise).
 
 ## 3. Parallel delegation
 
@@ -132,8 +142,12 @@ lands under `~/.zcode/cli/exec/`, but headless runs don't reliably create
 ```bash
 zcode -c                                          # resume latest session for this cwd
 zcode --resume sess_<id> --prompt "<follow-up>"   # continue a session headlessly
+bash scripts/dispatch.sh -R sess_<id> -m plan -d <dir> "<follow-up>"  # resume with timeout+log+classification
 zcode --target "<goal>"                           # set the session goal (--target-replace to overwrite)
 ```
+
+Prefer the `-R` form for anything longer than a one-line question — it gets
+the same monitoring and failure classification as a fresh dispatch.
 
 **Resume the right session:** before `--resume`, confirm the session's `title`
 (first prompt) matches the task you dispatched — `status.sh` shows it.

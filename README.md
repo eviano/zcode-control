@@ -24,11 +24,12 @@ delegate work to a second, independently-billed coding agent.
 | **`/zcode-setup`** | install/repair the CLI (shim + model config) |
 | **`/zcode-status`** | version, configured models (key redacted), recent resumable sessions |
 | **`/zcode-resume <sess_id\|latest> [follow-up]`** | continue a persisted session |
+| **`/zcode-board`** | status board of live dispatches + recent sessions — renders as an interactive widget where the session has a widget tool (e.g. Claude desktop), terminal table otherwise |
 | **`zcode-operator` agent** | fire-and-forget delegation: dispatches, monitors, verifies the result, reports back |
 | **`scripts/setup.sh`** | idempotent bootstrap — shim at `~/.local/bin/zcode` + CLI config derived from *your* app sign-in |
-| **`scripts/dispatch.sh`** | one-shot run: hard timeout, live log + heartbeat, db-backed session capture, failure classification (`OK`/`TIMEOUT`/`TRANSIENT_FAILURE`/`WRITE_BLOCKED`), auto-retry |
+| **`scripts/dispatch.sh`** | one-shot run or session resume (`-R`): hard timeout, live log + heartbeat, db-backed session capture, failure classification (`OK`/`TIMEOUT`/`TRANSIENT_FAILURE`/`WRITE_BLOCKED`), auto-retry |
 | **`scripts/apply-files.sh`** | apply files emitted by a plan-mode run (the author→apply pattern for mutating tasks) |
-| **`scripts/status.sh`** | live view: LIVE vs settled dispatch logs + recent sessions from the ZCode db |
+| **`scripts/status.sh`** | live view: LIVE/RECENT/settled dispatch logs + recent sessions from the ZCode db; `--json` for boards and orchestrators |
 | **`scripts/uninstall.sh`** | clean removal |
 
 ## Requirements
