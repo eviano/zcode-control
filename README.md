@@ -1,5 +1,7 @@
 # zcode-control
 
+![One model plans. Another executes.](assets/banner.png)
+
 [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![version](https://img.shields.io/badge/version-0.2.0-blue.svg)](CHANGELOG.md)
 [![platform](https://img.shields.io/badge/platform-macOS-lightgrey.svg)](#requirements)
