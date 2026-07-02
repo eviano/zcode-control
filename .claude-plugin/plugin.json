@@ -1,0 +1,10 @@
+{
+  "name": "zcode-control",
+  "version": "0.1.0",
+  "description": "Drive ZCode (Z.ai's GLM coding agent) headlessly from Claude Code: one-command setup, one-shot task dispatch, session resume, and parallel task orchestration.",
+  "author": {
+    "name": "eviano"
+  },
+  "keywords": ["zcode", "glm", "z.ai", "agent", "orchestration", "cli"],
+  "license": "MIT"
+}

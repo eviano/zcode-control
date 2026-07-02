@@ -1,0 +1,13 @@
+{
+  "name": "zcode-control",
+  "owner": {
+    "name": "eviano"
+  },
+  "plugins": [
+    {
+      "name": "zcode-control",
+      "source": "./",
+      "description": "Drive ZCode (Z.ai's GLM coding agent) headlessly from Claude Code: setup, one-shot tasks, sessions, parallel dispatch."
+    }
+  ]
+}
