@@ -20,7 +20,9 @@ Bundled scripts (in this skill's `scripts/` directory):
 | script | purpose |
 |---|---|
 | `setup.sh` | create the PATH shim + bootstrap the CLI model config (idempotent) |
-| `dispatch.sh` | run a one-shot task with a hard timeout and session-id capture |
+| `dispatch.sh` | run a one-shot task: hard timeout, live log + heartbeat, db-backed session-id capture, failure classification, auto-retry on transient errors |
+| `apply-files.sh` | write files emitted by a plan-mode run via the FILE protocol (the author→apply pattern) |
+| `status.sh` | show LIVE/settled dispatch logs and recent sessions; tail/follow a log |
 | `uninstall.sh` | remove the shim (`--purge-cli-config` also removes the CLI config) |
 
 ## 1. Preflight
@@ -51,33 +53,64 @@ sign in first, then rerun it. You cannot complete the OAuth flow yourself.
 
 ## 2. Run a one-shot task
 
-Prefer the dispatch helper — it adds a hard timeout and reports the session id:
+Prefer the dispatch helper:
 
 ```bash
-bash scripts/dispatch.sh -m build -d <project-dir> -t 900 "<task>"
+bash scripts/dispatch.sh -m plan -d <project-dir> -t 900 "<task>"
 ```
+
+It prints `log: <path>` on its first line (tail -f it for live progress),
+heartbeats elapsed/log-size to stderr every 30s, resolves the session id from
+ZCode's sqlite db (directory + start-time — immune to the exec-dir race), and
+classifies the outcome: exit 0 OK, 2 TIMEOUT (session usually resumable),
+3 TRANSIENT_FAILURE (server-side "Turn execution failed"; auto-retried `-r`
+times, default 1), 4 WRITE_BLOCKED (see below).
 
 Or raw:
 
 ```bash
-zcode --prompt "<task>" --cwd <project-dir> --mode build
+zcode --prompt "<task>" --cwd <project-dir> --mode plan
 ```
 
-**IMPORTANT — permission modes:** with `--prompt`, ZCode defaults to `yolo`
-(fully unattended, no gating). Always pass an explicit mode:
+**IMPORTANT — permission modes vs headless reality:** with `--prompt`, ZCode
+defaults to `yolo` (fully unattended). Always pass an explicit mode — but know
+what actually works headlessly:
 
-| mode | meaning |
-|---|---|
-| `plan` | read/analyze only — safe default for untrusted or exploratory work |
-| `edit` | may edit files |
-| `build` | may edit files and run commands — the usual choice for real tasks |
-| `yolo` | everything, no gating — only when the user explicitly asks |
+| mode | nominal meaning | headless reality |
+|---|---|---|
+| `plan` | read/analyze only | works — the workhorse (see author→apply below) |
+| `edit` | may edit files | **broken**: every write fails with "No permission client configured" |
+| `build` | edits + commands | **broken**: same — gated tools have no client to approve them |
+| `yolo` | everything, ungated | works — only with explicit user authorization |
 
-Useful flags: `--json` (machine-readable output), `--attach <path>` (include a
-file with the prompt, repeatable), `--locale en-US`.
+The gate ZCode uses for `edit`/`build` requires an interactive permission
+client that headless runs don't have. dispatch.sh warns when you pick them and
+reports `WRITE_BLOCKED` when it happens.
 
-Tasks can take minutes: use a generous Bash timeout, or run the dispatch in the
-background and poll its output.
+### The author→apply pattern (mutating tasks without yolo)
+
+1. Add the FILE protocol to the task prompt:
+   > For every file you change, output exactly:
+   > `===FILE: relative/path===`, the complete file contents, `===END FILE===`.
+   > Full files, no truncation.
+2. Dispatch with `-m plan`.
+3. Apply: `bash scripts/apply-files.sh -d <project-dir> <dispatch-log>`
+   (`-n` = dry-run preview; rejects absolute/`..` paths; strips one enclosing
+   markdown fence). Then run the project's own lint/build/tests yourself.
+
+This keeps the write authority (and blame) on the orchestrating side, works
+today, and produces reviewable logs of exactly what was applied.
+
+## 2b. Progress & monitoring
+
+- `bash scripts/status.sh` — dispatch logs marked LIVE (grew <60s ago) vs
+  settled, with last output line, plus recent sessions from the db.
+- `bash scripts/status.sh -f <log>` — follow a run live.
+- Orchestrators: poll on a bounded loop (≤120s) instead of trusting one
+  background wake-up; a log with no growth for 5+ minutes and no
+  `--- dispatch result ---` trailer is a dead run — investigate it.
+- Don't watch for a `zcode` process (`pgrep zcode.cjs` misses it); the log
+  file is the reliable signal.
 
 ## 3. Parallel delegation
 
@@ -90,13 +123,22 @@ background and poll its output.
 
 ## 4. Sessions
 
-Sessions persist under `~/.zcode/cli/exec/` as `sess_<uuid>` directories.
+The source of truth is ZCode's sqlite db at `~/.zcode/cli/db/db.sqlite`
+(table `session`: `id`, `directory`, `title` = first prompt, `time_created`
+in ms; subagent sessions are prefixed `sess_subagent_`). Some state also
+lands under `~/.zcode/cli/exec/`, but headless runs don't reliably create
+`sess_*` dirs there — query the db, not the directory listing.
 
 ```bash
 zcode -c                                          # resume latest session for this cwd
 zcode --resume sess_<id> --prompt "<follow-up>"   # continue a session headlessly
 zcode --target "<goal>"                           # set the session goal (--target-replace to overwrite)
 ```
+
+**Resume the right session:** before `--resume`, confirm the session's `title`
+(first prompt) matches the task you dispatched — `status.sh` shows it.
+Blind `zcode -c` / "latest for cwd" has resumed unrelated sessions when
+multiple agents share a directory.
 
 When reporting results, always include the session id so the run can be continued.
 
@@ -154,3 +196,8 @@ When reporting results, always include the session id so the run can be continue
 | auth / 401 errors | stale API key or logged out | re-sign-in in the app or `zcode login`, rerun setup.sh |
 | shim fails to exec | ZCode.app missing or moved | rerun setup.sh (it re-resolves the app path; `ZCODE_APP=` for custom locations) |
 | app update changed things | bundle layout is stable across updates | rerun setup.sh to regenerate the shim |
+| `No permission client configured` on every Write/Edit | headless `edit`/`build` mode — gated tools have no client to approve them | use the author→apply pattern (§2) or, with explicit user authorization, yolo |
+| `Error: Turn execution failed (traceId: ...)` and a near-empty log | transient Z.ai server-side failure | retry (dispatch.sh does once automatically); persistent → `zcode doctor` + check quota |
+| dispatch reports `session: none` | headless runs don't always create `exec/sess_*` dirs | query the db (`status.sh` does): `~/.zcode/cli/db/db.sqlite`, table `session`, filter by `directory` + `time_created` |
+| resumed session has wrong context | resumed "latest for cwd" while several agents share the dir | always verify the session `title` matches your dispatched task before `--resume` |
+| plan-mode run "finished" but no files changed | plan mode is read-only by design | that's the author→apply flow: extract with `apply-files.sh`, files are also in the ExitPlanMode payload |

@@ -1,7 +1,7 @@
 {
   "name": "zcode-control",
-  "version": "0.2.0",
-  "description": "Drive ZCode (Z.ai's GLM coding agent) headlessly from Claude Code: one-command setup, one-shot task dispatch, session resume, parallel orchestration, and a background operator agent.",
+  "version": "0.3.0",
+  "description": "Drive ZCode (Z.ai's GLM coding agent) headlessly from Claude Code: one-command setup, task dispatch with live progress and failure classification, author→apply for mutating tasks, reliable session tracking, and a battle-tested operator agent.",
   "author": {
     "name": "eviano",
     "url": "https://github.com/eviano"

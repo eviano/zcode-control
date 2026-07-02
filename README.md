@@ -26,7 +26,9 @@ delegate work to a second, independently-billed coding agent.
 | **`/zcode-resume <sess_id\|latest> [follow-up]`** | continue a persisted session |
 | **`zcode-operator` agent** | fire-and-forget delegation: dispatches, monitors, verifies the result, reports back |
 | **`scripts/setup.sh`** | idempotent bootstrap — shim at `~/.local/bin/zcode` + CLI config derived from *your* app sign-in |
-| **`scripts/dispatch.sh`** | one-shot run with hard timeout + parallel-safe session-id capture |
+| **`scripts/dispatch.sh`** | one-shot run: hard timeout, live log + heartbeat, db-backed session capture, failure classification (`OK`/`TIMEOUT`/`TRANSIENT_FAILURE`/`WRITE_BLOCKED`), auto-retry |
+| **`scripts/apply-files.sh`** | apply files emitted by a plan-mode run (the author→apply pattern for mutating tasks) |
+| **`scripts/status.sh`** | live view: LIVE vs settled dispatch logs + recent sessions from the ZCode db |
 | **`scripts/uninstall.sh`** | clean removal |
 
 ## Requirements
@@ -65,10 +67,17 @@ Manual, no Claude involved:
 
 ```bash
 bash skills/zcode-control/scripts/setup.sh
-zcode --prompt "Fix the failing test in api/" --cwd ~/dev/myproject --mode build
+zcode --prompt "Summarize the failing tests in api/" --cwd ~/dev/myproject --mode plan
 zcode -c                                   # resume latest session in cwd
-bash skills/zcode-control/scripts/dispatch.sh -m build -d ~/dev/myproject -t 1200 "task…"
+bash skills/zcode-control/scripts/dispatch.sh -m plan -d ~/dev/myproject -t 1200 "task…"
+bash skills/zcode-control/scripts/status.sh  # what's running / resumable
 ```
+
+> **Heads-up on modes:** in headless runs, `edit`/`build` cannot actually write
+> (ZCode's permission gate has no client to ask). For tasks that change files,
+> the skill uses the **author→apply** pattern: a plan-mode run emits complete
+> files via a strict `===FILE:` protocol, and `apply-files.sh` writes them —
+> keeping write authority on your side. Details in the skill's §2.
 
 ## How it works
 
@@ -79,8 +88,9 @@ bash skills/zcode-control/scripts/dispatch.sh -m build -d ~/dev/myproject -t 120
    you already signed into in the app — so **no secrets ever ship with this
    plugin**, and nothing is sent anywhere new.
 3. **Skill + commands + agent** — teach Claude the CLI's real behavior:
-   permission modes, session persistence under `~/.zcode/cli/exec/`, quota
-   errors vs config errors, and safe parallelization.
+   which permission modes actually work headlessly, session tracking via the
+   ZCode sqlite db (`~/.zcode/cli/db/db.sqlite`), quota errors vs config errors
+   vs transient server failures, and safe parallelization.
 
 Any Anthropic- or OpenAI-compatible endpoint can be configured as a provider —
 ZCode isn't locked to Z.ai models (see the skill's config-schema section).
@@ -103,8 +113,9 @@ session) and are then available in the desktop app's Claude Code sessions too.
 ## Security notes
 
 - `--prompt` defaults to **yolo** mode (no permission gating). The skill,
-  commands, and agent always pass an explicit mode (`plan`/`edit`/`build`) and
-  never use yolo unless you ask for it.
+  commands, and agent always pass an explicit mode and never use yolo unless
+  you ask for it. Mutating work defaults to author→apply (plan mode +
+  `apply-files.sh`), which also guards against path traversal in emitted files.
 - `~/.zcode/cli/config.json` contains your Z.ai API key; setup chmods it `600`,
   and the skill instructs Claude to never print it. Don't commit or share it.
 - `uninstall.sh` only removes what setup created (it checks the shim's

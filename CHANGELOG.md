@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.0 — 2026-07-03
+
+Lessons from a real multi-round orchestration session (a full app-UI overhaul
+driven end-to-end through this plugin) baked into the tooling:
+
+- **Headless write-block documented and detected.** `edit`/`build` modes cannot
+  write in headless runs ("No permission client configured"). The mode table
+  now tells the truth; `dispatch.sh` warns up front and classifies the outcome
+  as `WRITE_BLOCKED` (exit 4).
+- **New author→apply pattern + `apply-files.sh`.** The reliable way to get file
+  changes without yolo: plan-mode run emits files via a strict
+  `===FILE: path=== / ===END FILE===` protocol; `apply-files.sh` extracts and
+  writes them (dry-run flag, path-traversal guards, auto fence-stripping).
+- **Live progress.** `dispatch.sh` prints its log path as the first output
+  line for `tail -f`, and heartbeats elapsed time + log size (flagging
+  no-growth stalls) every 30s. New `status.sh` shows LIVE vs settled dispatch
+  logs and recent sessions.
+- **Reliable session capture.** Session ids now come from ZCode's sqlite db
+  (`~/.zcode/cli/db/db.sqlite`, matched by directory + start time, subagent
+  sessions excluded) instead of diffing `exec/` — which missed headless
+  sessions and once led to resuming a wrong, unrelated session. Docs now warn
+  to verify a session's title before `--resume`.
+- **Failure classification + auto-retry.** Transient server errors ("Turn
+  execution failed") are detected and retried once by default (`-r N`);
+  distinct exit codes for OK/timeout/transient/write-blocked so orchestrators
+  can branch instead of guessing.
+- **Operator agent rewritten** around the above: author→apply by default for
+  mutating tasks, bounded polling instead of trusting single background
+  wake-ups (they die silently), failure-class-specific recovery, session-title
+  verification, and a "verify against the running app, not just the diff"
+  reporting bar.
+- `/zcode` and `/zcode-status` commands updated to match.
+
 ## 0.2.0 — 2026-07-02
 
 - New `dispatch.sh` helper: hard timeout, parallel-safe session-id capture,
